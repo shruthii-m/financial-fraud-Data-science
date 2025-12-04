@@ -1,8 +1,8 @@
-# Financial Fraud Detection System
+# Financial Fraud Detection System ��
 
 A comprehensive machine learning project for detecting fraudulent financial transactions using the Kaggle dataset by Aman Ali Siddiqui. This project includes data preprocessing, feature engineering, multiple ML models, evaluation metrics, and a Streamlit web application for real-time fraud detection.
 
-## Table of Contents
+## �� Table of Contents
 
 - [Project Overview](#project-overview)
 - [Dataset Information](#dataset-information)
@@ -15,7 +15,7 @@ A comprehensive machine learning project for detecting fraudulent financial tran
 - [Contributing](#contributing)
 - [License](#license)
 
-## Project Overview
+## �� Project Overview
 
 Financial fraud detection is crucial for protecting businesses and consumers from fraudulent transactions. This project implements a complete machine learning pipeline that:
 
@@ -33,7 +33,7 @@ Financial fraud detection is crucial for protecting businesses and consumers fro
 4. **Business Impact**: Measure financial savings from detected fraud
 5. **Interpretability**: Understand which factors indicate fraud
 
-## Dataset Information
+## �� Dataset Information
 
 ### Source
 
@@ -65,7 +65,7 @@ Financial fraud detection is crucial for protecting businesses and consumers fro
 - **Amount Range**: $0.01 to $92M+
 - **Time Period**: 30 days (744 steps)
 
-## ️ Project Structure
+## ��️ Project Structure
 
 ```
 financial_fraud_detection/
@@ -141,7 +141,7 @@ financial_fraud_detection/
 - **Model Comparison**: Side-by-side model performance
 - **Data Visualization**: Interactive charts and plots
 
-## Installation
+## �� Installation
 
 ### Prerequisites
 
@@ -163,9 +163,6 @@ cd financial_fraud_detection
 python -m venv fraud_detection_env
 source fraud_detection_env/bin/activate  # On Windows: fraud_detection_env\\Scripts\\activate
 
-#on linux
-source fraud_detection_env/bin/activate
-
 # Using conda
 conda create -n fraud_detection python=3.8
 conda activate fraud_detection
@@ -175,10 +172,6 @@ conda activate fraud_detection
 
 ```bash
 pip install -r requirements.txt
-pip install -r requirements-core.txt
-pip install -r requirements-jupyter.txt
-pip install -r requirements-minimal.txt
-pip install -r requirements-streamlit.txt
 ```
 
 ### Step 4: Download Dataset
@@ -187,7 +180,7 @@ pip install -r requirements-streamlit.txt
 2. Place the CSV file in the `data/raw/` directory
 3. Rename the file to `fraud_detection_dataset.csv`
 
-## Usage
+## �� Usage
 
 ### 1. Jupyter Notebooks (Recommended for Learning)
 
@@ -274,7 +267,7 @@ y_prob = best_model.predict_proba(X_test_eng)[:, 1]
 report = evaluator.generate_evaluation_report(y_test, y_pred, y_prob)
 ```
 
-## Model Performance
+## �� Model Performance
 
 ### Baseline Results
 
@@ -300,7 +293,7 @@ report = evaluator.generate_evaluation_report(y_test, y_pred, y_prob)
 3. **Best Interpretability**: Random Forest for understanding fraud patterns
 4. **Feature Importance**: Transaction type, amount, and balance changes most predictive
 
-## API Documentation
+## �� API Documentation
 
 ### DataPreprocessor Class
 
@@ -351,7 +344,7 @@ class ModelEvaluator:
     def generate_evaluation_report(self, y_true, y_pred, y_prob=None) -> Dict
 ```
 
-## Configuration
+## �� Configuration
 
 ### Environment Variables
 
@@ -393,7 +386,7 @@ XGB_PARAMS = {
 }
 ```
 
-## Contributing
+## �� Contributing
 
 We welcome contributions to improve the fraud detection system! Here's how you can help:
 
@@ -420,17 +413,17 @@ We welcome contributions to improve the fraud detection system! Here's how you c
 - Write unit tests for new features
 - Update documentation for API changes
 
-## License
+## �� License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
-## Acknowledgments
+## �� Acknowledgments
 
 - **Dataset**: Aman Ali Siddiqui for providing the Financial Fraud Detection dataset on Kaggle
 - **Libraries**: Thanks to the developers of scikit-learn, pandas, and Streamlit
 - **Community**: The data science and machine learning community for best practices and inspiration
 
-## Contact
+## �� Contact
 
 For questions, suggestions, or collaborations:
 
@@ -439,7 +432,7 @@ For questions, suggestions, or collaborations:
 - **LinkedIn**: [Your LinkedIn Profile]
 - **GitHub**: [Your GitHub Profile]
 
-## Future Enhancements
+## �� Future Enhancements
 
 ### Planned Features
 
@@ -464,4 +457,4 @@ For questions, suggestions, or collaborations:
 
 **⭐ If you find this project helpful, please give it a star on GitHub!**
 
-** For the latest updates and discussions, join our [community](https://github.com/your-username/financial_fraud_detection/discussions)**
+**�� For the latest updates and discussions, join our [community](https://github.com/your-username/financial_fraud_detection/discussions)**

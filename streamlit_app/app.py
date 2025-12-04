@@ -70,6 +70,104 @@ class FraudDetectionApp:
                 return "50K rows"
         except:
             return "100K rows"
+    
+    def generate_fraud_insights(self, data):
+        """Generate comprehensive fraud detection insights from the dataset."""
+        insights = {
+            'overview': {},
+            'patterns': {},
+            'risks': {},
+            'recommendations': []
+        }
+        
+        # Basic fraud statistics
+        total_transactions = len(data)
+        fraud_transactions = data['isFraud'].sum()
+        fraud_rate = (fraud_transactions / total_transactions) * 100
+        
+        insights['overview'] = {
+            'total_transactions': total_transactions,
+            'fraud_transactions': fraud_transactions,
+            'fraud_rate': fraud_rate,
+            'legitimate_transactions': total_transactions - fraud_transactions
+        }
+        
+        # Transaction type analysis
+        if 'type' in data.columns:
+            type_analysis = data.groupby('type').agg({
+                'isFraud': ['count', 'sum', 'mean']
+            }).round(4)
+            type_analysis.columns = ['total', 'fraud_count', 'fraud_rate']
+            type_analysis['fraud_rate'] *= 100
+            
+            insights['patterns']['transaction_types'] = type_analysis.to_dict('index')
+            insights['patterns']['highest_risk_type'] = type_analysis['fraud_rate'].idxmax()
+            insights['patterns']['highest_risk_rate'] = type_analysis['fraud_rate'].max()
+        
+        # Amount analysis
+        if 'amount' in data.columns:
+            fraud_amounts = data[data['isFraud'] == 1]['amount']
+            legit_amounts = data[data['isFraud'] == 0]['amount']
+            
+            insights['patterns']['amount_analysis'] = {
+                'fraud_median': fraud_amounts.median(),
+                'fraud_mean': fraud_amounts.mean(),
+                'legit_median': legit_amounts.median(),
+                'legit_mean': legit_amounts.mean(),
+                'fraud_max': fraud_amounts.max() if len(fraud_amounts) > 0 else 0
+            }
+        
+        # Risk factors
+        risk_factors = []
+        
+        # Check for balance inconsistencies
+        if all(col in data.columns for col in ['oldbalanceOrg', 'newbalanceOrig', 'amount']):
+            balance_errors = ((data['newbalanceOrig'] - data['oldbalanceOrg'] + data['amount']).abs() > 0.01)
+            fraud_with_balance_errors = data[balance_errors]['isFraud'].mean() * 100
+            if fraud_with_balance_errors > fraud_rate * 2:
+                risk_factors.append({
+                    'factor': 'Balance Inconsistencies',
+                    'fraud_rate': fraud_with_balance_errors,
+                    'severity': 'High' if fraud_with_balance_errors > 50 else 'Medium'
+                })
+        
+        # Check for zero balance patterns
+        if 'oldbalanceOrg' in data.columns and 'newbalanceOrig' in data.columns:
+            zero_balance_mask = (data['oldbalanceOrg'] == 0) & (data['newbalanceOrig'] == 0)
+            if zero_balance_mask.any():
+                zero_balance_fraud_rate = data[zero_balance_mask]['isFraud'].mean() * 100
+                if zero_balance_fraud_rate > fraud_rate * 2:
+                    risk_factors.append({
+                        'factor': 'Zero Balance Transactions',
+                        'fraud_rate': zero_balance_fraud_rate,
+                        'severity': 'High' if zero_balance_fraud_rate > 20 else 'Medium'
+                    })
+        
+        insights['risks']['factors'] = risk_factors
+        
+        # Generate recommendations
+        recommendations = []
+        
+        if fraud_rate > 1.0:
+            recommendations.append("⚠️ High fraud rate detected - implement stricter monitoring")
+        
+        if 'patterns' in insights and 'highest_risk_type' in insights['patterns']:
+            risk_type = insights['patterns']['highest_risk_type']
+            risk_rate = insights['patterns']['highest_risk_rate']
+            if risk_rate > 5.0:
+                recommendations.append(f"�� Focus monitoring on {risk_type} transactions (fraud rate: {risk_rate:.2f}%)")
+        
+        if len(risk_factors) > 0:
+            high_risk_factors = [f['factor'] for f in risk_factors if f['severity'] == 'High']
+            if high_risk_factors:
+                recommendations.append(f"�� Critical: Monitor {', '.join(high_risk_factors)}")
+        
+        recommendations.append("�� Use feature engineering to create balance ratio and time-based features")
+        recommendations.append("�� Train ensemble models for better fraud detection accuracy")
+        
+        insights['recommendations'] = recommendations
+        
+        return insights
         
     def load_sample_data(self, n_samples=1000):
         """Load sample fraud detection data for demonstration."""
@@ -101,6 +199,58 @@ class FraudDetectionApp:
         df.loc[fraud_indices, 'amount'] = np.random.lognormal(7, 1.5, len(fraud_indices))
         
         return df
+    
+    def align_prediction_features(self, prediction_data: pd.DataFrame, training_features: list) -> pd.DataFrame:
+        """
+        Align prediction features with training features.
+        
+        Args:
+            prediction_data (pd.DataFrame): Engineered prediction data
+            training_features (list): List of feature names used during training
+            
+        Returns:
+            pd.DataFrame: Aligned feature data ready for prediction
+        """
+        aligned_data = pd.DataFrame()
+        
+        for feature in training_features:
+            if feature in prediction_data.columns:
+                # Feature exists in prediction data
+                aligned_data[feature] = prediction_data[feature]
+            else:
+                # Feature missing - fill with appropriate default
+                if 'ratio' in feature.lower():
+                    # Ratio features - use 1.0 as neutral default
+                    aligned_data[feature] = 1.0
+                elif 'category' in feature.lower() or 'flag' in feature.lower():
+                    # Categorical/flag features - use 0 as default
+                    aligned_data[feature] = 0
+                elif 'balance' in feature.lower() or 'amount' in feature.lower():
+                    # Balance/amount features - use 0.0 as default
+                    aligned_data[feature] = 0.0
+                elif 'time' in feature.lower() or 'hour' in feature.lower() or 'day' in feature.lower():
+                    # Time features - use reasonable defaults
+                    if 'hour' in feature.lower():
+                        aligned_data[feature] = 12  # Mid-day default
+                    elif 'day' in feature.lower():
+                        aligned_data[feature] = 3   # Mid-week default
+                    else:
+                        aligned_data[feature] = 0
+                else:
+                    # Default to 0 for unknown features
+                    aligned_data[feature] = 0.0
+        
+        # Ensure data types match (convert to numeric where possible)
+        for col in aligned_data.columns:
+            try:
+                aligned_data[col] = pd.to_numeric(aligned_data[col], errors='coerce')
+            except:
+                pass
+        
+        # Fill any remaining NaN values with 0
+        aligned_data = aligned_data.fillna(0)
+        
+        return aligned_data
     
     def sidebar_navigation(self):
         """Create sidebar navigation."""
@@ -195,52 +345,149 @@ class FraudDetectionApp:
         tab1, tab2, tab3, tab4 = st.tabs(["�� Local File Path", "☁️ Upload Small File", "�� Sample Data", "⚡ Load from Raw Folder"])
         
         with tab1:
-            st.write("**Load Large Dataset from File Path** (Recommended for 470MB+ files)")
+            st.write("**Load Large Dataset from File Path** (Optimized for 6.3M row dataset)")
+            
+            # Add dataset info
+            st.info("�� **Kaggle Dataset Info**: 6.3M rows, 493MB, ~0.13% fraud rate")
+            
             file_path = st.text_input(
                 "Enter full path to your CSV file:", 
-                placeholder="e.g., C:/Users/YourName/Downloads/fraud_detection.csv",
-                help="This is the best option for large files like the Kaggle dataset (470MB)"
+                placeholder="e.g., C:/Users/YourName/Downloads/AIML Dataset.csv",
+                help="Best for the 493MB Kaggle fraud detection dataset"
             )
+            
+            # Show recommended workflow
+            with st.expander("�� Recommended Workflow for 6.3M Dataset", expanded=False):
+                st.write("""
+                **�� For First Time:**
+                1. Start with "100K rows (Recommended)" + "Random sample"
+                2. Explore patterns, test preprocessing 
+                3. Train initial models to validate approach
+                
+                **�� For Model Development:**
+                1. Use "250K-500K rows" for comprehensive testing
+                2. Try "Stratified sampling" to preserve fraud ratio
+                3. Compare different model performances
+                
+                **�� For Final Analysis:**
+                1. Use "1M-2M rows" for robust model training
+                2. Full dataset only if you have 8+ GB RAM
+                3. Consider batch processing outside Streamlit
+                
+                **⚡ Performance Tips:**
+                - Random sampling gives better results than sequential
+                - Stratified sampling preserves fraud patterns better
+                - 100K rows trains models in ~30 seconds vs 10+ minutes for full dataset
+                """)
             
             col1, col2 = st.columns(2)
             with col1:
                 sample_size = st.selectbox(
-                    "Sample size for initial exploration:", 
-                    ["Full dataset", "1M rows", "500K rows", "100K rows", "50K rows"],
-                    index=3,
-                    help="Start with smaller sample for faster exploration"
+                    "Sample size for 6.3M row dataset:", 
+                    ["100K rows (Recommended)", "250K rows", "500K rows", "1M rows", "2M rows", "Full dataset (⚠️ Slow)"],
+                    index=0,
+                    help="6.3M rows total. Start small for exploration, scale up for final analysis."
                 )
             with col2:
-                use_chunks = st.checkbox("Use chunked reading", value=True, help="Loads data in chunks to avoid memory issues")
+                sampling_method = st.selectbox(
+                    "Sampling method:",
+                    ["Random sample (balanced)", "Sequential (first N rows)", "Stratified (preserve fraud ratio)"],
+                    index=0,
+                    help="Random sampling gives better representation than just first N rows"
+                )
             
             if st.button("Load from Path", type="primary"):
                 if file_path:
                     try:
                         with st.spinner(f"Loading data from {file_path}..."):
-                            # Determine number of rows to load
-                            nrows = None
-                            if sample_size != "Full dataset":
-                                nrows = int(sample_size.split()[0].replace('K', '000').replace('M', '000000'))
-                            
-                            if use_chunks and nrows is None:
-                                # Read in chunks for very large files
-                                chunk_size = 50000
-                                chunks = []
-                                total_chunks = 0
-                                progress_bar = st.progress(0)
-                                
-                                for chunk in pd.read_csv(file_path, chunksize=chunk_size):
-                                    chunks.append(chunk)
-                                    total_chunks += 1
-                                    progress_bar.progress(min(total_chunks * chunk_size / 100000, 1.0))
-                                    if total_chunks >= 20:  # Limit to ~1M rows for memory
-                                        break
-                                
-                                self.data = pd.concat(chunks, ignore_index=True)
-                                progress_bar.empty()
+                            # Parse sample size
+                            if "Full dataset" in sample_size:
+                                nrows = None
+                                st.warning("⚠️ Loading full 6.3M dataset - this may take several minutes and use 4+ GB RAM")
                             else:
-                                # Read normally
-                                self.data = pd.read_csv(file_path, nrows=nrows)
+                                nrows = int(sample_size.split()[0].replace('K', '000').replace('M', '000000'))
+                                st.info(f"�� Loading {nrows:,} rows from 6.3M total dataset")
+                            
+                            # Implement intelligent sampling
+                            if sampling_method == "Random sample (balanced)" and nrows:
+                                # Random sampling with fraud preservation
+                                st.info("�� Using random sampling to get representative data...")
+                                
+                                # First, get a quick peek at fraud rate
+                                sample_peek = pd.read_csv(file_path, nrows=10000)
+                                if 'isFraud' in sample_peek.columns:
+                                    fraud_rate = sample_peek['isFraud'].mean()
+                                    st.write(f"Sample fraud rate: {fraud_rate:.4f} ({fraud_rate*100:.2f}%)")
+                                
+                                # Load larger sample and randomly select
+                                temp_sample_size = min(nrows * 3, 1000000)  # Load 3x more to choose from
+                                temp_data = pd.read_csv(file_path, nrows=temp_sample_size)
+                                
+                                if len(temp_data) > nrows:
+                                    # Random sample
+                                    self.data = temp_data.sample(n=nrows, random_state=42).reset_index(drop=True)
+                                    st.success(f"✅ Random sample of {len(self.data):,} rows selected")
+                                else:
+                                    self.data = temp_data
+                                    
+                            elif sampling_method == "Stratified (preserve fraud ratio)" and nrows:
+                                # Stratified sampling to preserve fraud ratio
+                                st.info("⚖️ Using stratified sampling to preserve fraud ratio...")
+                                
+                                # Load enough data to stratify properly
+                                temp_sample_size = min(nrows * 5, 2000000)
+                                temp_data = pd.read_csv(file_path, nrows=temp_sample_size)
+                                
+                                if 'isFraud' in temp_data.columns and len(temp_data) > nrows:
+                                    # Stratified sample
+                                    fraud_data = temp_data[temp_data['isFraud'] == 1]
+                                    normal_data = temp_data[temp_data['isFraud'] == 0]
+                                    
+                                    # Calculate how many of each to sample
+                                    fraud_ratio = len(fraud_data) / len(temp_data)
+                                    fraud_samples = int(nrows * fraud_ratio)
+                                    normal_samples = nrows - fraud_samples
+                                    
+                                    fraud_sample = fraud_data.sample(n=min(fraud_samples, len(fraud_data)), random_state=42)
+                                    normal_sample = normal_data.sample(n=min(normal_samples, len(normal_data)), random_state=42)
+                                    
+                                    self.data = pd.concat([fraud_sample, normal_sample]).sample(frac=1, random_state=42).reset_index(drop=True)
+                                    st.success(f"✅ Stratified sample: {len(fraud_sample):,} fraud, {len(normal_sample):,} normal")
+                                else:
+                                    self.data = temp_data
+                                    
+                            else:
+                                # Sequential loading (original method)
+                                if nrows is None:
+                                    # Full dataset with chunked reading for memory efficiency
+                                    st.warning("Loading full dataset in chunks...")
+                                    chunk_size = 100000
+                                    chunks = []
+                                    total_chunks = 0
+                                    progress_bar = st.progress(0)
+                                    
+                                    try:
+                                        for chunk in pd.read_csv(file_path, chunksize=chunk_size):
+                                            chunks.append(chunk)
+                                            total_chunks += 1
+                                            progress_bar.progress(min(total_chunks * chunk_size / 6300000, 1.0))
+                                            
+                                            # Memory safeguard - stop at 2M rows to prevent crashes
+                                            if total_chunks >= 25:
+                                                st.warning("⚠️ Stopped at 2M rows to prevent memory issues. Use smaller sample for exploration.")
+                                                break
+                                    except Exception as e:
+                                        st.error(f"Chunked reading failed: {str(e)}")
+                                        if chunks:
+                                            st.info("Using partially loaded data...")
+                                        else:
+                                            raise e
+                                    
+                                    self.data = pd.concat(chunks, ignore_index=True)
+                                    progress_bar.empty()
+                                else:
+                                    # Regular sequential loading
+                                    self.data = pd.read_csv(file_path, nrows=nrows)
                             
                             # Store in session state for persistence across pages
                             st.session_state['data'] = self.data
@@ -355,35 +602,441 @@ class FraudDetectionApp:
         st.subheader("�� Statistical Summary")
         st.dataframe(self.data.describe(), width="stretch")
         
-        # Visualizations
+        # Enhanced Visualizations for Fraud Detection
         if 'isFraud' in self.data.columns:
-            st.subheader("�� Data Visualizations")
+            st.subheader("�� Comprehensive Fraud Analysis Visualizations")
             
-            # Fraud distribution
-            fig_fraud = px.pie(
-                values=self.data['isFraud'].value_counts().values,
-                names=['Legitimate', 'Fraud'],
-                title="Transaction Distribution"
-            )
-            st.plotly_chart(fig_fraud, width="stretch")
+            # Create tabs for organized visualization sections
+            viz_tab1, viz_tab2, viz_tab3, viz_tab4 = st.tabs([
+                "�� Fraud Overview", "�� Amount Analysis", "⏰ Time Patterns", "�� Transaction Flow"
+            ])
             
-            # Transaction type distribution
-            if 'type' in self.data.columns:
-                fig_type = px.histogram(
-                    self.data, x='type', color='isFraud',
-                    title="Transaction Types by Fraud Status",
-                    color_discrete_map={0: 'blue', 1: 'red'}
-                )
-                st.plotly_chart(fig_type, width="stretch")
+            with viz_tab1:
+                st.markdown("### �� Fraud Distribution & Transaction Types")
+                
+                col1, col2 = st.columns(2)
+                
+                with col1:
+                    # Enhanced fraud distribution with metrics
+                    fraud_count = self.data['isFraud'].sum()
+                    total_count = len(self.data)
+                    fraud_rate = (fraud_count / total_count) * 100
+                    
+                    fig_fraud = px.pie(
+                        values=self.data['isFraud'].value_counts().values,
+                        names=['Legitimate', 'Fraud'],
+                        title=f"Transaction Distribution<br><sub>Fraud Rate: {fraud_rate:.4f}% ({fraud_count:,} / {total_count:,})</sub>",
+                        color_discrete_map={'Legitimate': '#2E86C1', 'Fraud': '#E74C3C'}
+                    )
+                    fig_fraud.update_traces(textposition='inside', textinfo='percent+label')
+                    st.plotly_chart(fig_fraud, use_container_width=True)
+                
+                with col2:
+                    # Transaction type fraud rates
+                    if 'type' in self.data.columns:
+                        type_fraud = self.data.groupby('type').agg({
+                            'isFraud': ['count', 'sum']
+                        }).round(4)
+                        type_fraud.columns = ['Total', 'Fraud_Count']
+                        type_fraud['Fraud_Rate'] = (type_fraud['Fraud_Count'] / type_fraud['Total'] * 100).round(4)
+                        type_fraud = type_fraud.reset_index()
+                        
+                        fig_type_rate = px.bar(
+                            type_fraud, x='type', y='Fraud_Rate',
+                            title="Fraud Rate by Transaction Type",
+                            color='Fraud_Rate',
+                            color_continuous_scale='Reds',
+                            text='Fraud_Rate'
+                        )
+                        fig_type_rate.update_traces(texttemplate='%{text:.2f}%', textposition='outside')
+                        fig_type_rate.update_layout(showlegend=False)
+                        st.plotly_chart(fig_type_rate, use_container_width=True)
+                
+                # Transaction type distribution with fraud overlay
+                if 'type' in self.data.columns:
+                    fig_type = px.histogram(
+                        self.data, x='type', color='isFraud',
+                        title="Transaction Volume by Type and Fraud Status",
+                        color_discrete_map={0: '#3498DB', 1: '#E74C3C'},
+                        barmode='group'
+                    )
+                    fig_type.update_layout(
+                        xaxis_title="Transaction Type",
+                        yaxis_title="Number of Transactions",
+                        legend_title="Transaction Status"
+                    )
+                    st.plotly_chart(fig_type, use_container_width=True)
+                
+            with viz_tab2:
+                st.markdown("### �� Transaction Amount Analysis")
+                
+                if 'amount' in self.data.columns:
+                    col1, col2 = st.columns(2)
+                    
+                    with col1:
+                        # Amount distribution comparison
+                        fig_amount_hist = px.histogram(
+                            self.data, x='amount', color='isFraud',
+                            title="Transaction Amount Distribution",
+                            color_discrete_map={0: '#3498DB', 1: '#E74C3C'},
+                            nbins=50, marginal="box"
+                        )
+                        fig_amount_hist.update_xaxes(type="log", title="Amount (Log Scale)")
+                        fig_amount_hist.update_layout(barmode='overlay')
+                        fig_amount_hist.update_traces(opacity=0.7)
+                        st.plotly_chart(fig_amount_hist, use_container_width=True)
+                    
+                    with col2:
+                        # Amount box plots by fraud status
+                        fig_amount_box = px.box(
+                            self.data, x='isFraud', y='amount',
+                            title="Amount Distribution: Fraud vs Legitimate",
+                            color='isFraud',
+                            color_discrete_map={0: '#3498DB', 1: '#E74C3C'}
+                        )
+                        fig_amount_box.update_yaxes(type="log", title="Amount (Log Scale)")
+                        fig_amount_box.update_xaxes(tickmode='array', tickvals=[0, 1], ticktext=['Legitimate', 'Fraud'])
+                        st.plotly_chart(fig_amount_box, use_container_width=True)
+                    
+                    # Amount statistics by fraud status
+                    amount_stats = self.data.groupby('isFraud')['amount'].agg(['count', 'mean', 'median', 'std', 'min', 'max']).round(2)
+                    amount_stats.index = ['Legitimate', 'Fraud']
+                    st.write("**�� Amount Statistics by Fraud Status:**")
+                    st.dataframe(amount_stats, use_container_width=True)
+                    
+                    # High-value transaction analysis
+                    high_value_threshold = self.data['amount'].quantile(0.95)
+                    high_value_data = self.data[self.data['amount'] >= high_value_threshold]
+                    if len(high_value_data) > 0:
+                        high_value_fraud_rate = high_value_data['isFraud'].mean() * 100
+                        st.metric(
+                            f"�� High-Value Transactions (≥ ${high_value_threshold:,.2f})",
+                            f"{len(high_value_data):,} transactions",
+                            f"Fraud Rate: {high_value_fraud_rate:.2f}%"
+                        )
             
-            # Amount distribution
-            if 'amount' in self.data.columns:
-                fig_amount = px.box(
-                    self.data, x='isFraud', y='amount',
-                    title="Transaction Amount Distribution by Fraud Status"
-                )
-                fig_amount.update_yaxes(type="log")
-                st.plotly_chart(fig_amount, width="stretch")
+            with viz_tab3:
+                st.markdown("### ⏰ Temporal Fraud Patterns")
+                
+                if 'step' in self.data.columns:
+                    col1, col2 = st.columns(2)
+                    
+                    with col1:
+                        # Fraud rate over time
+                        time_analysis = self.data.groupby('step').agg({
+                            'isFraud': ['count', 'sum']
+                        }).round(4)
+                        time_analysis.columns = ['Total_Transactions', 'Fraud_Count']
+                        time_analysis['Fraud_Rate'] = (time_analysis['Fraud_Count'] / time_analysis['Total_Transactions'] * 100).fillna(0)
+                        time_analysis = time_analysis.reset_index()
+                        
+                        fig_time_fraud = px.line(
+                            time_analysis, x='step', y='Fraud_Rate',
+                            title="Fraud Rate Over Time",
+                            line_shape='spline'
+                        )
+                        fig_time_fraud.update_traces(line_color='#E74C3C', line_width=2)
+                        fig_time_fraud.update_layout(
+                            xaxis_title="Time Step (Hours)",
+                            yaxis_title="Fraud Rate (%)"
+                        )
+                        st.plotly_chart(fig_time_fraud, use_container_width=True)
+                    
+                    with col2:
+                        # Transaction volume over time
+                        fig_time_volume = px.line(
+                            time_analysis, x='step', y='Total_Transactions',
+                            title="Transaction Volume Over Time",
+                            line_shape='spline'
+                        )
+                        fig_time_volume.update_traces(line_color='#3498DB', line_width=2)
+                        fig_time_volume.update_layout(
+                            xaxis_title="Time Step (Hours)",
+                            yaxis_title="Number of Transactions"
+                        )
+                        st.plotly_chart(fig_time_volume, use_container_width=True)
+                    
+                    # Time-based fraud heatmap (if enough data)
+                    if len(self.data) > 1000:
+                        # Create hour and day features for heatmap
+                        time_data = self.data.copy()
+                        time_data['hour'] = time_data['step'] % 24
+                        time_data['day'] = time_data['step'] // 24
+                        
+                        if time_data['day'].nunique() > 1:
+                            # Create heatmap data
+                            heatmap_data = time_data.groupby(['day', 'hour'])['isFraud'].mean().reset_index()
+                            heatmap_pivot = heatmap_data.pivot(index='day', columns='hour', values='isFraud').fillna(0)
+                            
+                            fig_heatmap = px.imshow(
+                                heatmap_pivot,
+                                title="Fraud Rate Heatmap: Day vs Hour",
+                                color_continuous_scale='Reds',
+                                aspect='auto'
+                            )
+                            fig_heatmap.update_layout(
+                                xaxis_title="Hour of Day",
+                                yaxis_title="Day"
+                            )
+                            st.plotly_chart(fig_heatmap, use_container_width=True)
+            
+            with viz_tab4:
+                st.markdown("### �� Balance & Transaction Flow Analysis")
+                
+                col1, col2 = st.columns(2)
+                
+                # Balance analysis
+                if all(col in self.data.columns for col in ['oldbalanceOrg', 'newbalanceOrig']):
+                    with col1:
+                        # Balance change analysis
+                        balance_data = self.data.copy()
+                        balance_data['balance_change_orig'] = balance_data['newbalanceOrig'] - balance_data['oldbalanceOrg']
+                        balance_data['balance_error'] = (balance_data['balance_change_orig'] + balance_data['amount']).abs() > 0.01
+                        
+                        # Balance error by fraud status
+                        balance_error_analysis = balance_data.groupby(['isFraud', 'balance_error']).size().unstack(fill_value=0)
+                        balance_error_pct = balance_error_analysis.div(balance_error_analysis.sum(axis=1), axis=0) * 100
+                        
+                        fig_balance_error = px.bar(
+                            x=balance_error_pct.index,
+                            y=[balance_error_pct[True], balance_error_pct[False]],
+                            title="Balance Error Patterns",
+                            color_discrete_map={'Balance Error': '#E74C3C', 'No Balance Error': '#27AE60'}
+                        )
+                        fig_balance_error.update_layout(
+                            xaxis=dict(tickmode='array', tickvals=[0, 1], ticktext=['Legitimate', 'Fraud']),
+                            yaxis_title="Percentage (%)",
+                            showlegend=True
+                        )
+                        st.plotly_chart(fig_balance_error, use_container_width=True)
+                    
+                    with col2:
+                        # Zero balance analysis
+                        zero_balance_data = balance_data.copy()
+                        zero_balance_data['zero_balance'] = (
+                            (zero_balance_data['oldbalanceOrg'] == 0) & 
+                            (zero_balance_data['newbalanceOrig'] == 0)
+                        )
+                        
+                        zero_balance_fraud = zero_balance_data.groupby('zero_balance')['isFraud'].agg(['count', 'sum', 'mean']).round(4)
+                        zero_balance_fraud['fraud_rate'] = zero_balance_fraud['mean'] * 100
+                        
+                        fig_zero_balance = px.bar(
+                            x=['Non-Zero Balance', 'Zero Balance'],
+                            y=zero_balance_fraud['fraud_rate'].values,
+                            title="Fraud Rate: Zero vs Non-Zero Balances",
+                            color=zero_balance_fraud['fraud_rate'].values,
+                            color_continuous_scale='Reds'
+                        )
+                        fig_zero_balance.update_layout(
+                            yaxis_title="Fraud Rate (%)",
+                            showlegend=False
+                        )
+                        st.plotly_chart(fig_zero_balance, use_container_width=True)
+                
+                # Transaction type and amount correlation
+                if 'type' in self.data.columns and 'amount' in self.data.columns:
+                    st.write("**�� Insights Summary:**")
+                    
+                    # Generate key insights
+                    insights = []
+                    
+                    # Fraud rate insight
+                    fraud_rate = self.data['isFraud'].mean() * 100
+                    insights.append(f"�� Overall fraud rate: **{fraud_rate:.4f}%** ({self.data['isFraud'].sum():,} out of {len(self.data):,} transactions)")
+                    
+                    # Most fraudulent transaction type
+                    if 'type' in self.data.columns:
+                        type_fraud_rates = self.data.groupby('type')['isFraud'].mean() * 100
+                        most_fraudulent_type = type_fraud_rates.idxmax()
+                        highest_fraud_rate = type_fraud_rates.max()
+                        insights.append(f"⚠️ Highest risk transaction type: **{most_fraudulent_type}** ({highest_fraud_rate:.2f}% fraud rate)")
+                    
+                    # Amount insight
+                    if 'amount' in self.data.columns:
+                        fraud_median_amount = self.data[self.data['isFraud'] == 1]['amount'].median()
+                        legit_median_amount = self.data[self.data['isFraud'] == 0]['amount'].median()
+                        insights.append(f"�� Median fraud amount: **${fraud_median_amount:,.2f}** vs legitimate: **${legit_median_amount:,.2f}**")
+                    
+                    for insight in insights:
+                        st.markdown(f"- {insight}")
+                        
+                    # Add fraud detection tips
+                    st.info("""
+                    �� **Key Fraud Indicators Observed:**
+                    - Balance inconsistencies (amount doesn't match balance change)
+                    - Zero balance patterns in high-value transactions
+                    - Specific transaction types with elevated fraud rates
+                    - Unusual temporal patterns in fraud occurrence
+                    """)
+        
+        # �� COMPREHENSIVE FRAUD INSIGHTS SECTION
+        with st.container():
+            st.header("�� Advanced Fraud Detection Insights")
+            st.write("Deep analysis and actionable recommendations for fraud detection:")
+            
+            try:
+                # Generate comprehensive insights
+                insights = self.generate_fraud_insights(self.data)
+                
+                # Display insights in organized tabs
+                insight_tabs = st.tabs(["�� Key Findings", "⚠️ Risk Analysis", "�� Recommendations"])
+                
+                with insight_tabs[0]:
+                    st.subheader("Key Fraud Detection Findings")
+                    
+                    # Overview metrics in columns
+                    col1, col2, col3, col4 = st.columns(4)
+                    with col1:
+                        st.metric(
+                            "Total Transactions",
+                            f"{insights['overview']['total_transactions']:,}"
+                        )
+                    with col2:
+                        st.metric(
+                            "Fraud Transactions",
+                            f"{insights['overview']['fraud_transactions']:,}"
+                        )
+                    with col3:
+                        fraud_rate = insights['overview']['fraud_rate']
+                        delta_label = "⚠️ High" if fraud_rate > 1.0 else "✅ Normal"
+                        st.metric(
+                            "Fraud Rate",
+                            f"{fraud_rate:.3f}%",
+                            delta=delta_label
+                        )
+                    with col4:
+                        st.metric(
+                            "Legitimate Transactions",
+                            f"{insights['overview']['legitimate_transactions']:,}"
+                        )
+                    
+                    # Transaction type insights
+                    if 'transaction_types' in insights['patterns']:
+                        st.subheader("Transaction Type Risk Analysis")
+                        
+                        # Create DataFrame for transaction types
+                        type_data = []
+                        for t_type, stats in insights['patterns']['transaction_types'].items():
+                            type_data.append({
+                                'Transaction Type': t_type,
+                                'Total Count': f"{stats['total']:,}",
+                                'Fraud Count': f"{stats['fraud_count']:,}",
+                                'Fraud Rate (%)': f"{stats['fraud_rate']:.4f}%"
+                            })
+                        
+                        type_df = pd.DataFrame(type_data)
+                        st.dataframe(type_df, use_container_width=True)
+                        
+                        # Highlight highest risk
+                        st.info(
+                            f"�� **Highest Risk Transaction Type**: {insights['patterns']['highest_risk_type']} "
+                            f"(Fraud Rate: {insights['patterns']['highest_risk_rate']:.4f}%)"
+                        )
+                    
+                    # Amount analysis insights
+                    if 'amount_analysis' in insights['patterns']:
+                        st.subheader("Transaction Amount Patterns")
+                        amount_analysis = insights['patterns']['amount_analysis']
+                        
+                        col1, col2 = st.columns(2)
+                        with col1:
+                            st.write("**Fraudulent Transactions**")
+                            st.write(f"• Median Amount: ${amount_analysis['fraud_median']:,.2f}")
+                            st.write(f"• Average Amount: ${amount_analysis['fraud_mean']:,.2f}")
+                            st.write(f"• Maximum Amount: ${amount_analysis['fraud_max']:,.2f}")
+                        
+                        with col2:
+                            st.write("**Legitimate Transactions**")
+                            st.write(f"• Median Amount: ${amount_analysis['legit_median']:,.2f}")
+                            st.write(f"• Average Amount: ${amount_analysis['legit_mean']:,.2f}")
+                            
+                            # Calculate ratio
+                            if amount_analysis['legit_median'] > 0:
+                                fraud_legit_ratio = amount_analysis['fraud_median'] / amount_analysis['legit_median']
+                                st.write(f"• **Fraud/Legit Ratio**: {fraud_legit_ratio:.2f}x")
+                
+                with insight_tabs[1]:
+                    st.subheader("Risk Factor Analysis")
+                    
+                    if insights['risks']['factors']:
+                        for risk in insights['risks']['factors']:
+                            severity_color = "��" if risk['severity'] == 'High' else "��"
+                            st.warning(
+                                f"{severity_color} **{risk['factor']}** (Severity: {risk['severity']})\n\n"
+                                f"Fraud Rate: {risk['fraud_rate']:.2f}%"
+                            )
+                    else:
+                        st.success("✅ No major risk factors detected in the current analysis")
+                    
+                    # Additional risk metrics
+                    st.subheader("Risk Assessment Summary")
+                    
+                    # Risk level assessment
+                    fraud_rate = insights['overview']['fraud_rate']
+                    if fraud_rate > 2.0:
+                        risk_level = "�� Very High"
+                        risk_color = "red"
+                    elif fraud_rate > 1.0:
+                        risk_level = "�� High"
+                        risk_color = "orange"
+                    elif fraud_rate > 0.5:
+                        risk_level = "�� Medium"
+                        risk_color = "yellow"
+                    else:
+                        risk_level = "�� Low"
+                        risk_color = "green"
+                    
+                    st.metric("Overall Risk Level", risk_level)
+                    
+                    # Class imbalance warning
+                    if fraud_rate < 0.1:
+                        st.warning(
+                            f"⚖️ **Severe Class Imbalance Detected**\n\n"
+                            f"Fraud rate is only {fraud_rate:.3f}%. This may require:\n"
+                            f"• Advanced sampling techniques (SMOTE, ADASYN)\n"
+                            f"• Cost-sensitive learning algorithms\n"
+                            f"• Ensemble methods with balanced sampling"
+                        )
+                
+                with insight_tabs[2]:
+                    st.subheader("Fraud Detection Recommendations")
+                    
+                    for i, recommendation in enumerate(insights['recommendations'], 1):
+                        st.write(f"{i}. {recommendation}")
+                    
+                    # Additional technical recommendations
+                    st.subheader("Technical Implementation Suggestions")
+                    
+                    st.info(
+                        "**Feature Engineering Ideas:**\n"
+                        "• Transaction velocity (transactions per hour/day)\n"
+                        "• Balance ratios and balance change patterns\n"
+                        "• Time-based features (hour of day, day of week)\n"
+                        "• Network analysis features (sender/receiver patterns)\n"
+                        "• Statistical aggregations (rolling averages, std dev)"
+                    )
+                    
+                    st.info(
+                        "**Model Selection Guidance:**\n"
+                        "• Use ensemble methods (Random Forest, XGBoost, LightGBM)\n"
+                        "• Consider anomaly detection algorithms (Isolation Forest)\n"
+                        "• Apply proper cross-validation with stratification\n"
+                        "• Use appropriate evaluation metrics (Precision, Recall, F1, AUC-ROC)\n"
+                        "• Implement threshold optimization for business requirements"
+                    )
+                    
+                    st.success(
+                        "�� **Pro Tip**: Focus on minimizing false negatives (missing frauds) "
+                        "while managing false positives to avoid blocking legitimate transactions."
+                    )
+            
+            except Exception as e:
+                st.error(f"Error generating fraud insights: {str(e)}")
+                st.info("Basic insights generation failed. Please check your data format.")
+        
+        st.success("✅ Data exploration completed! The comprehensive analysis above provides deep insights into fraud patterns and actionable recommendations.")
+    
     
     def preprocessing_page(self):
         """Display data preprocessing page."""
@@ -567,12 +1220,70 @@ class FraudDetectionApp:
         with col2:
             resample_method = st.selectbox("Class Imbalance Handling", 
                                          ['smote', 'undersample', 'none'])
+            # Smart model recommendations based on dataset size
+            if 'engineered_data' in st.session_state:
+                dataset_size = len(st.session_state['engineered_data'])
+                
+                if dataset_size < 50000:
+                    recommended_models = ['logistic_regression', 'random_forest', 'gradient_boosting', 'svm']
+                    performance_note = "✅ Small dataset - all models will be fast"
+                elif dataset_size < 200000:
+                    recommended_models = ['logistic_regression', 'random_forest', 'gradient_boosting_fast', 'sgd_classifier']
+                    performance_note = "⚡ Medium dataset - using optimized models"
+                else:
+                    recommended_models = ['logistic_regression', 'sgd_classifier', 'gradient_boosting_fast', 'svm_fast']
+                    performance_note = f"�� Large dataset ({dataset_size:,} rows) - using fast models only"
+                
+                st.info(performance_note)
+            else:
+                recommended_models = ['logistic_regression', 'random_forest', 'gradient_boosting_fast', 'sgd_classifier']
+                dataset_size = 100000  # Default assumption
+            
+            # Available models (including fast alternatives)
+            available_models = ['logistic_regression', 'random_forest', 'gradient_boosting', 'gradient_boosting_fast',
+                              'svm', 'svm_fast', 'sgd_classifier', 'naive_bayes', 'neural_network']
+            
+            # Add XGBoost/LightGBM if available
+            try:
+                import xgboost
+                available_models.append('xgboost')
+            except ImportError:
+                pass
+                
+            try:
+                import lightgbm
+                available_models.append('lightgbm')
+            except ImportError:
+                pass
+            
             models_to_train = st.multiselect(
-                "Models to Train",
-                ['logistic_regression', 'random_forest', 'gradient_boosting', 
-                 'svm', 'naive_bayes', 'neural_network'],
-                default=['logistic_regression', 'random_forest', 'gradient_boosting']
+                f"Models to Train (Dataset: {dataset_size:,} rows)",
+                available_models,
+                default=recommended_models,
+                help="�� Fast models recommended for large datasets. Gradient Boosting optimized for your data size."
             )
+            
+            # Training timeout settings with intelligent defaults
+            st.write("**Performance Settings:**")
+            if dataset_size > 200000:
+                default_timeout = 4  # 30 minutes for large datasets
+                timeout_help = "Large dataset detected - longer timeout recommended for Gradient Boosting"
+            else:
+                default_timeout = 1  # 10 minutes for smaller datasets
+                timeout_help = "Gradient Boosting optimized for your dataset size"
+                
+            max_training_time = st.selectbox(
+                "Max training time per model:",
+                [5, 10, 15, 20, 30],
+                index=default_timeout,
+                help=timeout_help
+            )
+            
+            # Show performance expectations
+            if 'gradient_boosting' in models_to_train and dataset_size > 200000:
+                st.warning("⚠️ Standard Gradient Boosting may be slow on 200K+ rows. Consider 'gradient_boosting_fast' instead.")
+            if 'gradient_boosting_fast' in models_to_train:
+                st.success("✅ Fast Gradient Boosting selected - optimized for large datasets!")
         
         if st.button("Train Models"):
             if not models_to_train:
@@ -590,6 +1301,23 @@ class FraudDetectionApp:
                     X_train, X_test, y_train, y_test = temp_preprocessor.prepare_data(
                         data, target_column, test_size, random_state=42
                     )
+                    
+                    # Pre-training validation for class imbalance
+                    fraud_count = y_train.sum()
+                    fraud_rate = y_train.mean()
+                    
+                    st.info(f"�� **Class Distribution Analysis:**")
+                    st.write(f"- Total training samples: {len(y_train):,}")
+                    st.write(f"- Fraud cases: {fraud_count:,}")
+                    st.write(f"- Fraud rate: {fraud_rate:.6f} ({fraud_rate*100:.4f}%)")
+                    
+                    # Warning for extremely imbalanced data
+                    if fraud_rate < 0.001:
+                        st.warning("⚠️ **Extremely imbalanced dataset detected!**")
+                        st.write("- This dataset has very few fraud cases")
+                        st.write("- SMOTE resampling will be automatically applied")
+                        st.write("- Cross-validation folds may be reduced for stability")
+                        resample_method = 'smote'  # Force resampling for very imbalanced data
                     
                     # Clean data: handle infinite values and very large numbers
                     def clean_data_for_training(X):
@@ -652,22 +1380,67 @@ class FraudDetectionApp:
                     
                     st.info(f"✅ Data cleaned and validated. Training shape: {X_train_clean.shape}, Test shape: {X_test_clean.shape}")
                     
-                    # Train selected models
+                    # Train models with timeout and smart SVM handling
+                    st.write("�� **Starting model training with optimized performance...**")
+                    
+                    # Handle class imbalance first
+                    if resample_method != 'none':
+                        X_train_resampled, y_train_resampled = self.model_trainer.handle_class_imbalance(
+                            pd.DataFrame(X_train_clean), pd.Series(y_train), resample_method
+                        )
+                        st.success(f"✅ Class imbalance handled using {resample_method}")
+                    else:
+                        X_train_resampled, y_train_resampled = pd.DataFrame(X_train_clean), pd.Series(y_train)
+                    
+                    # Get optimized models based on dataset size
+                    dataset_size = len(X_train_resampled)
+                    
+                    if dataset_size > 100000:
+                        # Use fast models for large datasets
+                        base_models = self.model_trainer.get_fast_models_for_large_data(dataset_size)
+                        st.info(f"�� Using optimized models for large dataset ({dataset_size:,} rows)")
+                    else:
+                        # Use standard models for smaller datasets
+                        base_models = self.model_trainer.get_base_models()
+                        st.info(f"✅ Using standard models for dataset ({dataset_size:,} rows)")
+                    
                     results = {}
                     progress_bar = st.progress(0)
+                    status_text = st.empty()
                     
                     for i, model_name in enumerate(models_to_train):
-                        st.write(f"Training {model_name}...")
-                        
-                        # Get the specific model
-                        base_models = self.model_trainer.get_base_models()
                         if model_name in base_models:
-                            model_results = self.model_trainer.train_single_model(
-                                model_name, base_models[model_name], X_train_clean, y_train, cv_folds
+                            # Special handling and time estimates
+                            if model_name in ['gradient_boosting'] and dataset_size > 200000:
+                                status_text.warning(f"⚠️ Training {model_name} on large dataset ({dataset_size:,} samples). This may take {max_training_time}+ minutes...")
+                            elif model_name in ['gradient_boosting_fast']:
+                                status_text.info(f"⚡ Training {model_name} (optimized for large data)... ({i+1}/{len(models_to_train)})")
+                            elif model_name == 'svm' and dataset_size > 50000:
+                                status_text.warning(f"⚠️ Training {model_name} on large dataset ({dataset_size:,} samples). This may take {max_training_time}+ minutes...")
+                            else:
+                                status_text.info(f"�� Training {model_name}... ({i+1}/{len(models_to_train)})")
+                            
+                            # Use timeout method for training
+                            model_results = self.model_trainer.train_single_model_with_timeout(
+                                model_name, 
+                                base_models[model_name], 
+                                X_train_resampled, 
+                                y_train_resampled, 
+                                cv_folds,
+                                max_training_time
                             )
+                            
                             results[model_name] = model_results
+                            
+                            # Show completion status
+                            if 'error' in model_results:
+                                status_text.error(f"❌ {model_name} failed: {model_results.get('error', 'Unknown error')}")
+                            elif 'fallback' in model_name or model_results.get('cv_mean_auc', 0) > 0:
+                                status_text.success(f"✅ {model_name} completed (AUC: {model_results.get('cv_mean_auc', 0):.3f})")
                         
                         progress_bar.progress((i + 1) / len(models_to_train))
+                    
+                    status_text.success("�� All models completed!")
                     
                     # Store results and data splits (use cleaned data)
                     st.session_state['training_results'] = results
@@ -676,6 +1449,8 @@ class FraudDetectionApp:
                         'y_train': y_train, 'y_test': y_test
                     }
                     st.session_state['trained_models'] = self.model_trainer.models
+                    # Store feature names for prediction alignment
+                    st.session_state['training_feature_names'] = list(X_train_resampled.columns)
                     
                     st.success("�� Model training completed!")
                     
@@ -717,20 +1492,53 @@ class FraudDetectionApp:
         if 'training_results' in st.session_state:
             st.subheader("�� Training Results")
             
-            results_df = pd.DataFrame(st.session_state['training_results']).T
-            results_df = results_df.sort_values('cv_mean_auc', ascending=False)
+            results = st.session_state['training_results']
             
-            st.dataframe(results_df.style.highlight_max(axis=0), width="stretch")
+            # Separate successful results from errors
+            successful_results = {}
+            failed_results = {}
             
-            # Plot model comparison
-            fig = px.bar(
-                x=results_df.index,
-                y=results_df['cv_mean_auc'],
-                error_y=results_df['cv_std_auc'],
-                title="Model Performance Comparison (Cross-Validation AUC)",
-                labels={'x': 'Model', 'y': 'CV AUC Score'}
-            )
-            st.plotly_chart(fig, width="stretch")
+            for model_name, result in results.items():
+                if 'cv_mean_auc' in result:
+                    successful_results[model_name] = result
+                else:
+                    failed_results[model_name] = result
+            
+            # Display successful results
+            if successful_results:
+                results_df = pd.DataFrame(successful_results).T
+                
+                # Only sort if we have the AUC column
+                if 'cv_mean_auc' in results_df.columns:
+                    results_df = results_df.sort_values('cv_mean_auc', ascending=False)
+                
+                st.dataframe(results_df, width="stretch")
+                
+                # Plot model comparison for successful models
+                if len(successful_results) > 1 and 'cv_mean_auc' in results_df.columns:
+                    fig = px.bar(
+                        x=results_df.index,
+                        y=results_df['cv_mean_auc'],
+                        error_y=results_df.get('cv_std_auc', 0),
+                        title="Model Performance Comparison (Cross-Validation AUC)",
+                        labels={'x': 'Model', 'y': 'CV AUC Score'}
+                    )
+                    st.plotly_chart(fig, width="stretch")
+            
+            # Display failed results
+            if failed_results:
+                st.subheader("⚠️ Training Issues")
+                for model_name, result in failed_results.items():
+                    with st.expander(f"❌ {model_name}"):
+                        if 'error' in result:
+                            st.error(f"Error: {result['error']}")
+                        if 'note' in result:
+                            st.info(f"Note: {result['note']}")
+            
+            # Summary
+            total_models = len(results)
+            successful_count = len(successful_results)
+            st.write(f"**Summary:** {successful_count}/{total_models} models trained successfully")
     
     def evaluation_page(self):
         """Display model evaluation page."""
@@ -865,38 +1673,63 @@ class FraudDetectionApp:
                     'nameDest': ['M_TEST']
                 })
                 
-                # Apply same preprocessing and feature engineering
+                # Apply same preprocessing and feature engineering pipeline as training
                 if self.preprocessor is None:
                     self.preprocessor = DataPreprocessor()
                 if self.feature_engineer is None:
                     self.feature_engineer = FeatureEngineer()
                 
-                # Preprocess
+                # Step 1: Preprocess (encode categorical features)
                 processed_transaction = self.preprocessor.encode_categorical_features(transaction_data)
                 
-                # Engineer features
+                # Step 2: Engineer features (same as training)
                 engineered_transaction = self.feature_engineer.engineer_features(processed_transaction)
                 
-                # Get model and make prediction
+                # Step 3: Get training feature names for alignment
+                training_features = None
+                
+                if 'training_feature_names' in st.session_state:
+                    # Use exact feature names from training
+                    training_features = st.session_state['training_feature_names']
+                elif 'engineered_data' in st.session_state:
+                    # Fallback: Get the feature names used during training (excluding target)
+                    training_features = [col for col in st.session_state['engineered_data'].columns if col != 'isFraud']
+                
+                # Show feature engineering results
+                with st.expander("�� Feature Engineering Details", expanded=False):
+                    st.write(f"**Original features:** {list(transaction_data.columns)}")
+                    st.write(f"**After preprocessing:** {list(processed_transaction.columns)}")
+                    st.write(f"**After feature engineering:** {list(engineered_transaction.columns)}")
+                    if training_features:
+                        st.write(f"**Training features expected:** {len(training_features)} features")
+                
+                # Align prediction features with training features
+                if training_features:
+                    aligned_features = self.align_prediction_features(engineered_transaction, training_features)
+                    
+                    # Check feature alignment
+                    matched_features = [col for col in training_features if col in engineered_transaction.columns]
+                    missing_features = [col for col in training_features if col not in engineered_transaction.columns]
+                    
+                    st.info(f"✅ Features aligned: {len(matched_features)}/{len(training_features)} training features matched")
+                    
+                    if missing_features and len(missing_features) <= 10:
+                        with st.expander(f"⚠️ Missing Features ({len(missing_features)})", expanded=False):
+                            for feat in missing_features[:10]:
+                                st.write(f"- {feat} (filled with default value)")
+                    elif missing_features:
+                        st.warning(f"⚠️ {len(missing_features)} features filled with defaults (expand to see details)")
+                else:
+                    # Fallback: use available features
+                    st.warning("⚠️ Training feature names not available. Using available features.")
+                    aligned_features = engineered_transaction
+                
+                # Step 4: Get model and make prediction
                 model = st.session_state['trained_models'][selected_model]
                 
-                # Ensure all required columns are present
-                # This is a simplified version - in production, you'd need proper feature alignment
-                required_features = ['step', 'amount', 'oldbalanceOrg', 'newbalanceOrig', 
-                                   'oldbalanceDest', 'newbalanceDest']
-                
-                # Create a minimal feature set for prediction
-                feature_data = engineered_transaction[
-                    [col for col in required_features if col in engineered_transaction.columns]
-                ].iloc[0:1]
-                
-                # Fill missing features with zeros (this is simplified)
-                for col in required_features:
-                    if col not in feature_data.columns:
-                        feature_data[col] = 0
-                
-                prediction = model.predict(feature_data)[0]
-                probability = model.predict_proba(feature_data)[0] if hasattr(model, 'predict_proba') else None
+                # Make prediction with properly aligned features
+                prediction = model.predict(aligned_features)[0]
+                probability = model.predict_proba(aligned_features)[0] if hasattr(model, 'predict_proba') else None
                 
                 # Display results
                 st.subheader("�� Prediction Results")
